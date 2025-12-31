@@ -1,0 +1,1491 @@
+\documentclass[11pt,a4paper]{article}
+
+% Packages
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{tcolorbox}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage[margin=1in]{geometry}
+\usepackage{enumitem}
+
+% List formatting
+\setlist[enumerate]{leftmargin=*, itemsep=2pt}
+\setlist[itemize]{leftmargin=*, itemsep=2pt}
+
+% Custom environments
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{derivation}{Derivation}[section]
+
+\newtcolorbox{insight}[1][]{
+    colback=blue!5,
+    colframe=blue!75!black,
+    title=Key Insight,
+    #1
+}
+
+\newtcolorbox{pitfall}[1][]{
+    colback=red!5,
+    colframe=red!75!black,
+    title=Common Pitfall,
+    #1
+}
+
+\newtcolorbox{exercise}[1][]{
+    colback=green!5,
+    colframe=green!75!black,
+    title=Exercise,
+    #1
+}
+
+\newtcolorbox{historical}[1][]{
+    colback=orange!5,
+    colframe=orange!75!black,
+    title=Historical Note,
+    #1
+}
+
+% Listings style for code
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    numbers=left,
+    numberstyle=\tiny,
+    backgroundcolor=\color{gray!10}
+}
+
+\title{Free Energy Calculation Methods in Biomolecular Systems: Theory and Practice}
+\author{Jaeoh Shin\\
+        Korea Institute for Advanced Study\\
+        Seoul, Korea}
+\date{\today \\ \vspace{0.5cm} \small Version 1.0}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Free energy calculations are fundamental to understanding molecular recognition, protein stability, and drug binding in biomolecular systems. This document provides a comprehensive introduction to the three major computational approaches: Free Energy Perturbation (FEP), Thermodynamic Integration (TI), and nonequilibrium methods based on the Jarzynski equality. We emphasize fundamental concepts and their connection to practical implementation, bridging rigorous statistical mechanics with modern molecular dynamics software. The material targets PhD-level researchers in structural biology, biophysics, and computational chemistry, and includes a hands-on tutorial using GROMACS and pmx. We supplement theoretical concepts with examples from a 54-edge benchmark study on CDK8 kinase inhibitors, covering convergence assessment and validation procedures.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+
+%====================
+% PART I: THEORETICAL FOUNDATIONS
+%====================
+
+\part{Theoretical Foundations}
+\section{Introduction}
+
+\subsection{Why Free Energies Matter}
+
+In biomolecular systems, free energy is the fundamental quantity that determines equilibrium behavior. Whether a protein folds, whether a ligand binds, whether a mutation stabilizes or destabilizes a structure---all of these questions are answered by free energy differences.
+
+Consider drug discovery: we want to know which of two candidate ligands binds more tightly to a target protein. The binding affinity is directly related to the binding free energy $\Delta G_{bind}$:
+
+\begin{equation}
+K_d / C^{0} = e^{\beta \Delta G_{bind}}
+\end{equation}
+where $K_d$ is the dissociation constant, $\beta = 1/kT$, and $C^0=1M$ is the standard state concentration. A difference of just 1.4 kcal/mol (or 2.35 $kT$ at 300 K) in binding free energy corresponds to a 10-fold change in $K_d$ at room temperature. This is the difference between a promising drug candidate and an inactive compound.
+
+Yet measuring free energies experimentally is challenging and time-consuming. If we could compute them accurately from first principles, we could:
+\begin{itemize}
+\item Screen thousands of compounds computationally before synthesis
+\item Understand why certain mutations affect protein stability
+\item Design better drugs by predicting which modifications improve binding
+\item Explain experimental observations at the molecular level
+\end{itemize}
+
+This is the promise of computational free energy methods.
+
+\subsection{The Fundamental Challenge}
+
+Free energy is defined in terms of the partition function:
+\begin{equation}
+F = -kT \ln Z, \quad Z = \int e^{-\beta H(\mathbf{x})} d\mathbf{x}
+\end{equation}
+
+where $H(\mathbf{x})$ is the Hamiltonian (total energy) and the integral is over all possible configurations $\mathbf{x}$ of the system.
+
+The problem: for a protein-ligand complex with $\sim$10,000 atoms, the configuration space is roughly $10^{30,000}$-dimensional. Computing this integral directly is completely impossible. Even comparing two states is difficult: simulations of state A rarely sample configurations relevant to state B, and vice versa. This is the overlap problem that alchemical methods address.
+
+\subsection{Three Strategies}
+
+The methods covered in this document represent three different strategies for tackling this challenge:
+
+\textbf{Free Energy Perturbation (FEP):} Connect states A and B through an alchemical pathway with intermediate states. Compute the free energy difference using exponential averaging (Zwanzig equation) or optimal bidirectional estimators (BAR).
+
+\textbf{Thermodynamic Integration (TI):} Use the same alchemical pathway, but compute derivatives $\partial F/\partial \lambda$ and integrate rather than using exponential averaging.
+
+\textbf{Nonequilibrium methods:} Drive the system rapidly from A to B, measure the work performed, and use the Jarzynski equality or Crooks theorem to extract the equilibrium free energy.
+
+Each approach has strengths and weaknesses. Part I covers the theoretical foundations, Part II addresses practical implementation.
+
+\subsection{Scope and Organization}
+
+\textbf{Part I: Theoretical Foundations}
+
+\textbf{Section 2} provides historical context, showing how these methods evolved from theoretical curiosities to practical tools.
+
+\textbf{Section 3} covers the statistical mechanics foundations common to all methods: partition functions, thermodynamic cycles, and the alchemical pathway concept.
+
+\textbf{Section 4} presents Free Energy Perturbation (FEP), from the Zwanzig equation through the exponential averaging problem to staged transformations.
+
+\textbf{Section 5} covers Thermodynamic Integration (TI), its derivation, physical interpretation, and relationship to FEP.
+
+\textbf{Section 6} introduces the Bennett Acceptance Ratio (BAR) as the optimal bidirectional estimator.
+
+\textbf{Section 7} presents nonequilibrium methods based on the Jarzynski equality and Crooks fluctuation theorem.
+
+\textbf{Part II: Practical Implementation}
+
+\textbf{Section 8} covers setting up FEP calculations: $\lambda$ windows, simulation protocols, and soft-core potentials.
+
+\textbf{Section 9} addresses analysis and validation: convergence checks, error estimation, and troubleshooting.
+
+\textbf{Section 10} provides a hands-on GROMACS/pmx tutorial with complete workflows.
+
+\textbf{Section 11} presents the CDK8 benchmark case study with practical lessons learned.
+
+Throughout, we use data from a 54-edge FEP benchmark study on CDK8 kinase inhibitors to illustrate theoretical concepts.
+
+
+
+
+
+
+
+\section{Historical Development}
+
+The evolution of free energy calculation methods spans nine decades, from pure theory to routine industrial application. Understanding this history provides valuable context for why these methods work the way they do and reveals the interplay between theoretical breakthroughs, algorithmic innovations, and computational advances.
+
+\subsection{Theoretical Foundations (1935-1999)}
+
+\begin{historical}
+\textbf{Kirkwood (1935):} John Kirkwood derived what we now call thermodynamic integration in his paper "Statistical Mechanics of Fluid Mixtures". He showed that free energy differences could be computed by integrating $\langle \partial H/\partial \lambda \rangle$ along a coupling parameter $\lambda$. This was purely theoretical work—digital computers didn't exist yet. Kirkwood's motivation was understanding liquid theories, not computing actual free energies for complex molecular systems.
+\end{historical}
+
+\begin{historical}
+\textbf{Zwanzig (1954):} Nearly two decades later, Robert Zwanzig published "High-Temperature Equation of State by a Perturbation Method." His elegant equation:
+\begin{equation}
+\Delta G = -kT \ln \langle e^{-\beta(H_B - H_A)} \rangle_A
+\end{equation}
+represented a conceptual breakthrough: you could compute $G_B - G_A$ from a simulation of state A alone. However, Zwanzig himself recognized this was mainly useful for small perturbations—for large changes, the exponential average would be dominated by rare configurations that simulations couldn't adequately sample.
+\end{historical}
+
+\begin{historical}
+\textbf{Bennett (1976):} Charles Bennett derived the optimal estimator for combining forward and reverse free energy data in his 1976 paper. The method (now known as the Bennett Acceptance Ratio or BAR) was largely ignored for nearly two decades. At the time, few researchers were actively doing free energy calculations, and computational limitations made even basic FEP impractical, let alone optimized variants. The method's importance would only be recognized much later.
+\end{historical}
+
+\begin{historical}
+\textbf{Jarzynski (1997) and Crooks (1999):} Christopher Jarzynski published "Nonequilibrium Equality for Free Energy Differences" with a startling result:
+\begin{equation}
+e^{-\beta \Delta G} = \langle e^{-\beta W} \rangle
+\end{equation}
+You could extract \textit{equilibrium} free energies from \textit{nonequilibrium} work measurements. This seemed almost paradoxical and was initially met with skepticism. The equality was experimentally verified in 2002 using optical tweezers to stretch RNA molecules. Gavin Crooks extended the framework with his bidirectional fluctuation theorem, making nonequilibrium methods more practical. However, they haven't replaced equilibrium FEP for routine applications—the exponential averaging problem persists, and computational cost ends up similar.
+\end{historical}
+
+\subsection{From Theory to Practice (1960s-2000s)}
+
+For decades following Zwanzig's work, FEP and TI remained largely theoretical curiosities. Early computers were far too slow for the extensive sampling required. When calculations were attempted in the 1960s-70s, they used tiny systems—dozens of atoms rather than thousands—and faced severe convergence problems that weren't yet well understood.
+
+The 1980s brought improved workstation performance, and pioneering studies by Tembe \& McCammon, Jorgensen, and others attempted FEP calculations on biomolecular systems. Results were often unreliable, but the field was learning about the overlap problem, the importance of adequate equilibration, and the challenges of sampling rare but important configurations.
+
+Several critical developments transformed FEP from fragile to robust:
+
+\textbf{Rediscovery of BAR (1990s):} Researchers recognized Bennett's 1976 work provided a dramatically better estimator than one-directional FEP. BAR's optimal use of bidirectional data significantly reduced the sampling required for converged results.
+
+\textbf{Soft-core potentials (Beutler et al., 1994):} When atoms appear or disappear during alchemical transformations, naive interpolation creates singularities (infinite forces). Soft-core potentials smooth these transitions, making previously impossible transformations routine.
+
+\textbf{Force field maturation:} Biomolecular force fields (AMBER, CHARMM, GROMOS) matured through the 1990s-2000s. Free energy calculations can only be as accurate as the underlying energy model. As parametrization improved and validation studies accumulated, FEP results became quantitatively meaningful, not just qualitatively suggestive.
+
+\textbf{MD algorithm improvements:} Better integrators, pressure coupling schemes, and treatment of long-range electrostatics made simulations both faster and more reliable.
+
+These advances were synergistic with improving hardware. Better algorithms reduced sampling requirements, making more interesting problems feasible. Success stories—FEP predictions correlating with experimental drug binding affinities—attracted more researchers and drove further development.
+
+\subsection{Modern Era (2000s-Present)}
+
+The GPU revolution fundamentally changed molecular dynamics economics. Calculations that once required expensive clusters now run on desktop workstations. Today, a single RTX 4090 can complete multi-microsecond FEP campaigns in days, enabling systematic validation at scales that were previously impractical.
+
+As methods and hardware matured, pharmaceutical companies began adopting FEP in drug discovery pipelines. Schrödinger's commercial FEP+ platform demonstrated impressive accuracy in blind prediction challenges. Academic tools like pmx evolved into production-ready software with robust workflows and automation. Free energy calculations transitioned from specialized research techniques to routine computational tools.
+
+Today, the theoretical foundations are thoroughly understood, algorithms are mature and well-validated, and computational power is accessible. The bottleneck has shifted from "Can we compute this?" to questions of convergence validation, optimal perturbation network design, and integration into broader drug discovery workflows. Current frontier work explores integration with machine learning—for force field development, enhanced sampling, and learned alchemical pathways.
+
+\begin{insight}
+Understanding this historical context helps appreciate why modern FEP works as it does. Zwanzig's equation is theoretically exact but computationally challenging (exponential averaging). Bennett showed how to optimally combine data (BAR). Soft-core potentials made diverse transformations practical. GPUs made extensive sampling affordable. Each advance built on previous work, and success required progress on multiple fronts simultaneously. This is a mature field, but one that continues evolving as new computational and theoretical tools become available.
+\end{insight}
+
+
+
+
+
+
+%====================
+\section{Theoretical Foundations}
+%====================
+
+Before diving into specific methods, we establish the common theoretical framework underlying all free energy calculations.
+
+\subsection{Free Energy and Partition Functions}
+
+In statistical mechanics, all thermodynamic quantities derive from the partition function. For a system in thermal equilibrium at temperature $T$:
+
+\begin{equation}
+Z = \sum_i e^{-\beta E_i} \quad \text{(discrete states)}
+\end{equation}
+or
+\begin{equation}
+Z = \int e^{-\beta H(\mathbf{x})} d\mathbf{x} \quad \text{(continuous phase space)}
+\end{equation}
+
+where $\beta = 1/kT$, $E_i$ or $H(\mathbf{x})$ is the energy of state $i$ or configuration $\mathbf{x}$, and the sum/integral runs over all accessible states/configurations.
+
+The Helmholtz free energy (constant volume, temperature) is:
+\begin{equation}
+F = -kT \ln Z
+\end{equation}
+
+For biomolecular systems, we typically work at constant pressure and temperature, using the Gibbs free energy:
+\begin{equation}
+G = F + PV \approx F \quad \text{(pressure term usually negligible)}
+\end{equation}
+
+In this document, we'll use $F$ and $G$ interchangeably, as is common in the literature.
+
+\subsection{Free Energy Differences as Probability Ratios}
+
+The free energy difference between two states A and B is:
+\begin{equation}
+\Delta G = G_B - G_A = -kT \ln \frac{Z_B}{Z_A}
+\end{equation}
+
+To understand this expression, consider the probability of a microstate $i$:
+\begin{equation}
+p_i = \frac{e^{-\beta E_i}}{Z}
+\end{equation}
+
+The probability of macrostate A is the sum over all microstates belonging to A:
+\begin{equation}
+P(A) = \sum_{i \in A} p_i = \frac{1}{Z} \sum_{i \in A} e^{-\beta E_i} = \frac{Z_A}{Z}
+\end{equation}
+where $Z_A = \sum_{i \in A} e^{-\beta E_i}$ is the partition function restricted to macrostate A. Therefore:
+\begin{equation}
+\frac{P(B)}{P(A)} = \frac{Z_B}{Z_A}
+\end{equation}
+and the free energy difference becomes:
+\begin{equation}
+\Delta G = -kT \ln \frac{P(B)}{P(A)}
+\end{equation}
+
+\begin{insight}[Why This Matters]
+This connection between free energy and probability is fundamental. A large $\Delta G$ means one state is exponentially more probable than the other. If state B is very unfavorable compared to A (say, $P(B)/P(A) = 10^{-100}$), then simulations of state A will essentially never visit configurations relevant to B. This is why naive approaches fail for large free energy differences---we cannot directly sample exponentially rare events.
+\end{insight}
+
+
+\subsection{Phase Space and Ensemble Averages}
+
+For a system with $N$ atoms, the phase space is $6N$-dimensional: 3 position coordinates and 3 momentum coordinates for each atom. A microstate $\mathbf{x}$ specifies all positions and momenta.
+
+An observable $A(\mathbf{x})$ (like energy, or distance between atoms) has an ensemble average:
+\begin{equation}
+\langle A \rangle = \frac{\int A(\mathbf{x}) e^{-\beta H(\mathbf{x})} d\mathbf{x}}{\int e^{-\beta H(\mathbf{x})} d\mathbf{x}} = \frac{1}{Z} \int A(\mathbf{x}) e^{-\beta H(\mathbf{x})} d\mathbf{x}
+\end{equation}
+
+In molecular dynamics simulations, we approximate this by time averaging:
+\begin{equation}
+\langle A \rangle \approx \frac{1}{M} \sum_{i=1}^M A(\mathbf{x}_i)
+\end{equation}
+where $\mathbf{x}_i$ are configurations sampled from the trajectory.
+
+This is justified by the \textbf{ergodic hypothesis}: given enough time, a system will explore all accessible regions of phase space with frequency proportional to their Boltzmann weight. In practice, ergodicity is often violated (systems get trapped in local minima), which is a major source of convergence problems.
+
+\subsection{Thermodynamic Cycles}
+
+A powerful concept in free energy calculations is the thermodynamic cycle. Since free energy is a state function, it's path-independent:
+
+\begin{center}
+\begin{tikzpicture}[node distance=3cm]
+% This is pseudocode - in actual LaTeX you'd use tikz properly
+% Just showing the concept
+\end{tikzpicture}
+\end{center}
+
+For example, to compute the relative binding free energy of two ligands:
+
+\begin{align}
+\Delta\Delta G_{bind} &= \Delta G_{bind}^{(B)} - \Delta G_{bind}^{(A)} \\
+&= (G_{complex}^{(B)} - G_{free}^{(B)}) - (G_{complex}^{(A)} - G_{free}^{(A)}) \\
+&= (G_{complex}^{(B)} - G_{complex}^{(A)}) - (G_{free}^{(B)} - G_{free}^{(A)}) \\
+&= \Delta G_{complex} - \Delta G_{solvent}
+\end{align}
+
+
+The last line shows we can compute the relative binding free energy by:
+\begin{enumerate}
+\item Computing the free energy of transforming ligand A to B in the protein binding site: $\Delta G_{complex}$
+\item Computing the free energy of the same transformation in solution: $\Delta G_{solvent}$
+\item Taking the difference: $\Delta\Delta G_{bind} = \Delta G_{complex} - \Delta G_{solvent}$
+\end{enumerate}
+
+This "alchemical" approach is much easier than computing absolute binding free energies, which would require computing the probability of a ligand spontaneously binding from solution (a rare event).
+
+\begin{insight}[Why Relative Free Energies Are Easier]
+Absolute binding free energies require sampling both bound and unbound states---the unbound ligand can be anywhere in solution, making the bound state extremely rare from an unbiased sampling perspective.
+
+Relative free energies sidestep this: we transform ligand A to B in two fixed locations (binding site and bulk solvent), never sampling the rare binding event itself. In drug discovery, this is usually what we want anyway: which ligand binds better, not the absolute binding constant.
+\end{insight}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.5\linewidth]{fig-2.png}
+    \caption{Enter Caption}
+\end{figure}
+
+\subsection{The Alchemical Pathway}\label{sec:alchemical_pathway}
+
+The key trick in FEP and TI is introducing an artificial parameter $\lambda \in [0,1]$ that continuously connects state A ($\lambda=0$) to state B ($\lambda=1$).
+
+The Hamiltonian is parameterized by this coupling parameter:
+\begin{equation}
+H(\mathbf{x}, \lambda)
+\end{equation}
+with boundary conditions $H(\mathbf{x}, 0) = H_A(\mathbf{x})$ and $H(\mathbf{x}, 1) = H_B(\mathbf{x})$.
+
+A simple choice is linear interpolation:
+\begin{equation}
+H(\mathbf{x}, \lambda) = (1-\lambda) H_A(\mathbf{x}) + \lambda H_B(\mathbf{x})
+\end{equation}
+though more sophisticated schemes are typically used (separate $\lambda$ for electrostatics and van der Waals, soft-core potentials to avoid singularities).
+
+By introducing this continuous pathway, we can compute the free energy difference $\Delta G = G_B - G_A$ using statistical mechanics. Different methods (FEP, TI, BAR) represent different strategies for extracting $\Delta G$ from simulations along this pathway.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.8\linewidth]{fig-3.png}
+    \caption{Alchemical transformation pathway connecting states A and B through intermediate $\labmda$ states.}
+\end{figure}
+
+
+\begin{insight}[Alchemical Transformations]
+Why "alchemical"? Because intermediate $\lambda$ values correspond to non-physical states. If A is a hydrogen atom and B is a chlorine atom, then $\lambda=0.5$ represents something that's half H and half Cl---not an actual atom.
+
+This is perfectly acceptable. We're using these intermediate states purely as a mathematical tool. Thermodynamics guarantees that $\Delta G$ depends only on the endpoints, not the path taken. So we can use any convenient (even unphysical) path.
+
+The art of good free energy calculation is designing $\lambda$ schedules that are numerically well-behaved (good overlap, smooth $dG/d\lambda$, no singularities) even if they're chemically nonsensical.
+\end{insight}
+
+
+
+
+
+%====================
+\section{Free Energy Perturbation (FEP)}
+%====================
+
+\subsection{The Central Idea}
+
+Imagine you have two states of a system: state A (e.g., a protein bound to ligand 1) and state B (e.g., the same protein bound to a slightly different ligand 2). You want to know the free energy difference $\Delta G = G_B - G_A$, which tells you which binding is more favorable.
+
+The naive approach would be to simulate both systems independently and compute their absolute free energies. This is extremely difficult because free energy involves counting \textit{all possible configurations} of the system---computationally intractable for large biomolecular systems.
+
+FEP's insight: \textbf{Don't compute absolute free energies. Instead, connect the two states and measure the energy difference along a transformation pathway.}
+
+The key idea: if we sample configurations from state A and evaluate their energies in state B, we can compute the free energy difference. This is the essence of perturbation theory---we "perturb" from A to B.
+
+\subsection{The Zwanzig Equation}
+
+\begin{theorem}[Zwanzig, 1954]
+The free energy difference between states A and B can be computed from a simulation of state A alone:
+\begin{equation}
+\Delta G = G_B - G_A = -kT \ln \left\langle e^{-\beta(H_B - H_A)} \right\rangle_A
+\end{equation}
+where $\beta = 1/kT$, $H_A$ and $H_B$ are the Hamiltonians of the two states, and $\langle \cdots \rangle_A$ denotes an ensemble average over configurations sampled from equilibrium at state A.
+\end{theorem}
+
+See Appendix~\ref{app:zwanzig_derivation} for the derivation.
+
+
+
+
+\begin{insight}[Physical Interpretation]
+The Zwanzig equation says: run a simulation in state A, and for each configuration you sample, compute the energy difference $\Delta H = H_B - H_A$. Then take the exponential average $\langle e^{-\beta \Delta H} \rangle$.
+
+Why the exponential? Because free energy is related to \textit{probabilities} (via partition functions), and probabilities involve exponentials of energies (Boltzmann factor). The exponential average naturally emerges from the ratio of partition functions.
+
+Notice something remarkable: we compute $\Delta G$ from sampling only state A! We never need to simulate state B explicitly---we just evaluate its energy at configurations from A.
+\end{insight}
+
+\subsection{The Fundamental Problem: Exponential Averaging}
+
+The Zwanzig equation is elegant and exact, but it hides a serious practical problem. Let's understand why through a concrete example.
+
+Suppose you sample 1000 configurations from state A, and for each you compute $\Delta H = H_B - H_A$. Imagine most configurations have $\Delta H \approx 50$ kcal/mol (state B is higher energy), but a few rare configurations have $\Delta H \approx -10$ kcal/mol.
+
+At room temperature, $\beta \approx 1.68$ (kcal/mol)$^{-1}$, so:
+\begin{itemize}
+\item Typical configurations: $e^{-\beta \cdot 50} \approx e^{-84} \approx 10^{-37}$
+\item Rare configurations: $e^{-\beta \cdot (-10)} \approx e^{17} \approx 10^{7}$
+\end{itemize}
+
+The exponential average is \textbf{completely dominated} by the rare configurations! Even though they're only 1\% of your samples, they contribute 99.999...9\% to the average.
+
+\begin{insight}[The Rare Event Problem]
+Exponential averaging amplifies the contribution of rare, low-$\Delta H$ configurations by factors of $10^{40}$ or more. If you don't sample these rare events adequately, your free energy estimate will be catastrophically wrong.
+
+This is called the \textbf{overlap problem}: you need good sampling of configurations where states A and B have similar energies (i.e., where their energy distributions "overlap"). If A and B are very different, this overlap region is rarely visited.
+\end{insight}
+
+\begin{pitfall}
+A common misconception: "I ran the simulation for a long time, so it should converge." Wrong! If states A and B are too different, even infinite sampling of A won't help, because the relevant configurations (where $H_B \approx H_A$) are exponentially rare in state A's distribution.
+
+Example: Try computing the binding free energy of a drug to a protein by simulating the \textit{unbound} state and evaluating bound-state energies. The configurations where the drug happens to be near the binding site are astronomically rare. Your simulation would need to run longer than the age of the universe.
+\end{pitfall}
+
+\subsection{The Solution: Staged Transformations}
+
+The practical solution to the overlap problem: \textbf{don't go directly from A to B in one step}. Instead, break the transformation into many small steps using the alchemical pathway introduced in Section~\ref{sec:alchemical_pathway}.
+
+Recall that we parameterize the Hamiltonian with $\lambda \in [0,1]$:
+\begin{equation}
+H(\mathbf{x}, \lambda) = (1-\lambda) H_A(\mathbf{x}) + \lambda H_B(\mathbf{x})
+\end{equation}
+where $\lambda=0$ is state A and $\lambda=1$ is state B.
+
+The total free energy change is computed as a sum of small steps:
+\begin{equation}
+\Delta G = F(1) - F(0) = \sum_{i=0}^{N-1} [F(\lambda_{i+1}) - F(\lambda_i)]
+\end{equation}
+
+Each individual step $\Delta G_i = F(\lambda_{i+1}) - F(\lambda_i)$ can be computed using the Zwanzig equation:
+\begin{equation}
+\Delta G_i = -kT \ln \left\langle e^{-\beta[H(\lambda_{i+1}) - H(\lambda_i)]} \right\rangle_{\lambda_i}
+\end{equation}
+
+If the $\lambda$ spacing is fine enough, adjacent states have good phase space overlap, making the exponential average well-behaved and the calculation practical.
+
+
+
+
+
+%====================
+\section{Thermodynamic Integration (TI)}
+%====================
+
+\subsection{Motivation: An Alternative Formulation}
+
+We've seen that FEP computes free energy differences via exponential averaging:
+\begin{equation}
+\Delta G = -kT \ln \langle e^{-\beta \Delta H} \rangle
+\end{equation}
+
+This works, but exponential averaging has poor statistical properties when overlap is limited. Even with BAR, we're fighting against the exponential's tendency to amplify rare events.
+
+Is there a different way to compute $\Delta G$ using the same alchemical pathway? Yes: instead of averaging exponentials, we can average \textit{derivatives}.
+
+\subsection{The TI Equation: Fundamental Result}
+
+\begin{theorem}[Thermodynamic Integration, Kirkwood 1935]
+The free energy difference along an alchemical pathway can be computed by integrating the ensemble average of the energy derivative:
+\begin{equation}
+\Delta G = G(1) - G(0) = \int_0^1 \left\langle \frac{\partial H(\lambda)}{\partial \lambda} \right\rangle_\lambda d\lambda
+\end{equation}
+where $\langle \cdots \rangle_\lambda$ means averaging over configurations sampled at intermediate state $\lambda$.
+\end{theorem}
+
+See Appendix~\ref{app:ti_derivation} for the derivation.
+
+
+
+\begin{insight}[Physical Interpretation]
+TI says: simulate at several intermediate $\lambda$ values. At each $\lambda$, compute the ensemble average of $\partial H/\partial \lambda$ (the "force" pushing the system from A to B). Then integrate this average over $\lambda$.
+
+The quantity $\partial H/\partial \lambda$ measures how much the energy changes when you perturb $\lambda$ slightly. Averaging this over configurations at $\lambda$ gives you the thermodynamic force at that point along the pathway.
+
+Unlike FEP, TI directly computes a derivative (which is easier to converge) rather than an exponential average (which is dominated by rare events).
+\end{insight}
+
+\subsection{Why Derivatives Average Better Than Exponentials}
+
+This is the key advantage of TI over FEP. To see why, consider a simple example.
+
+Suppose the energy difference $\Delta H$ between adjacent $\lambda$ windows has a distribution: most values around 5 kcal/mol, but rare outliers at -10 kcal/mol.
+
+\textbf{For FEP (exponential average):}
+\begin{itemize}
+\item Typical: $e^{-\beta \cdot 5} \approx e^{-8.4} \approx 2 \times 10^{-4}$
+\item Rare: $e^{-\beta \cdot (-10)} \approx e^{16.8} \approx 2 \times 10^{7}$
+\item The rare events dominate by 11 orders of magnitude!
+\end{itemize}
+
+\textbf{For TI (linear average):}
+\begin{itemize}
+\item Typical: $\partial H/\partial \lambda \approx 50$ kcal/mol
+\item Rare: $\partial H/\partial \lambda \approx -100$ kcal/mol
+\item The rare events affect the average, but not catastrophically
+\end{itemize}
+
+Mathematically, this can be understood via the cumulant expansion. For small perturbations:
+\begin{equation}
+\ln \langle e^X \rangle \approx \langle X \rangle + \frac{1}{2}\text{Var}(X) + \ldots
+\end{equation}
+
+
+The FEP estimator $-kT \ln \langle e^{-\beta \Delta H} \rangle$ depends on both the mean and variance of $\Delta H$. If variance is large (poor overlap), the estimator has large error.
+
+The TI estimator $\langle \partial H/\partial \lambda \rangle$ only depends on the mean. Variance affects the error bars, but not the estimate itself (to first order).
+
+\begin{insight}[When TI Shines]
+TI is particularly advantageous when:
+\begin{itemize}
+\item Overlap between adjacent $\lambda$ windows is marginal (but not terrible)
+\item You want to understand where along the $\lambda$ pathway the free energy changes rapidly
+\item You're implementing from scratch and want simpler analysis code (just average and integrate)
+\end{itemize}
+
+However, both TI and FEP/BAR require the same simulation setup (multiple $\lambda$ windows). The main difference is in the analysis: TI integrates derivatives while BAR uses exponential reweighting. In practice with modern software (which computes both), the choice is less important than ensuring adequate sampling.
+
+
+\end{insight}
+
+
+
+\subsection{Relationship Between TI and FEP}
+
+TI and FEP are computing the same quantity ($\Delta G$) using different formulations. They're related by:
+
+\begin{align}
+\text{FEP:} \quad \Delta G &= -kT \ln \left\langle e^{-\beta(H_B - H_A)} \right\rangle_A \\
+\text{TI:} \quad \Delta G &= \int_0^1 \left\langle \frac{\partial H(\lambda)}{\partial \lambda} \right\rangle_\lambda d\lambda
+\end{align}
+
+These are mathematically equivalent (both exact in the limit of perfect sampling), but have different numerical properties.
+
+A useful connection: if you simulate at many $\lambda$ points with good overlap, you can compute \textit{both} TI and FEP from the same data. GROMACS outputs both $\partial H/\partial \lambda$ (for TI) and $\Delta H$ to neighboring $\lambda$ (for FEP/BAR).
+
+In practice:
+\begin{itemize}
+\item If BAR works well (good overlap), use it---it's optimal
+\item If overlap is marginal, TI often gives more stable results
+\item If in doubt, compute both and check they agree (they should, if converged)
+\end{itemize}
+
+
+
+\begin{insight}[Modern Best Practice]
+With modern software, the "TI vs FEP" debate is largely obsolete. You run simulations at multiple $\lambda$ windows, and the analysis code computes both TI and BAR estimates. If they agree, great. If they disagree substantially, you have a convergence problem.
+
+The real questions are:
+\begin{itemize}
+\item How many $\lambda$ windows do I need?
+\item How much sampling per window?
+\item How do I know when I'm converged?
+\end{itemize}
+
+These questions apply equally to TI and FEP and are addressed in Part II.
+\end{insight}
+
+\section{Bennett Acceptance Ratio (BAR)}
+
+\subsection{Combining Forward and Reverse Data}
+
+The Zwanzig equation only uses information from simulations at state A. But if we run simulations at both states A and B (or equivalently, at both $\lambda_i$ and $\lambda_{i+1}$), can we do better?
+
+Yes! Charles Bennett showed in 1976 that there's an optimal way to combine data from both states.
+
+\begin{theorem}[Bennett Acceptance Ratio (BAR)]
+Given $n_A$ samples from state A and $n_B$ samples from state B, the optimal free energy estimate satisfies:
+\begin{equation}
+\sum_{j=1}^{n_A} f\left(\beta(H_B(\mathbf{x}_j^A) - H_A(\mathbf{x}_j^A)) + C\right) = \sum_{k=1}^{n_B} f\left(\beta(H_A(\mathbf{x}_k^B) - H_B(\mathbf{x}_k^B)) - C\right)
+\end{equation}
+where $f(x) = 1/(1 + e^x)$ is the Fermi function, and $C = \beta \Delta G + \ln(n_B/n_A)$.
+
+This equation is solved iteratively for $\Delta G$.
+\end{theorem}
+
+\subsection{Why BAR is Optimal}
+
+\begin{insight}[Why BAR is Optimal]
+BAR uses information from both forward ($A \to B$) and reverse ($B \to A$) directions. The Fermi function $f(x)$ acts as a smooth weighting that emphasizes configurations in the overlap region where both states contribute.
+
+Mathematically, BAR is the maximum likelihood estimator of $\Delta G$ given samples from both states. No other estimator has lower variance.
+
+Practically, BAR converges much faster than one-directional Zwanzig. If Zwanzig forward gives one answer and Zwanzig backward gives another (a sign of poor overlap), BAR finds the optimal compromise.
+\end{insight}
+
+The full derivation of BAR involves maximum likelihood estimation with Lagrange multipliers. See Appendix~\ref{app:bar_derivation} for details. The key takeaway: \textbf{always use BAR when you have bidirectional data}.
+
+Modern software like GROMACS/pmx implements BAR by default and provides diagnostic tools (overlap matrices, convergence plots) to verify the quality of your estimates. The practical aspects of using these tools are covered in Part II.
+
+
+
+
+
+
+
+\section{Nonequilibrium Methods}
+
+\subsection{The Paradigm Shift}
+
+All the methods so far (FEP, TI) require equilibrium simulations at each $\lambda$ window. You sample configurations from the Boltzmann distribution at fixed $\lambda$, then compute averages.
+
+Nonequilibrium methods represent a fundamentally different approach: \textbf{drive the system rapidly from A to B and measure the work performed}. Remarkably, you can extract the equilibrium free energy difference from these nonequilibrium work measurements.
+
+This seems to violate the second law of thermodynamics---doesn't irreversible work always exceed the free energy change? Yes, but by averaging over many trajectories in a specific way, you can recover the equilibrium value.
+
+The conceptual breakthrough came from Jarzynski (1997) and Crooks (1999), who proved exact equalities relating nonequilibrium work to equilibrium free energies.
+
+\subsection{The Jarzynski Equality and Crooks Theorem}
+
+Consider a system with a time-dependent Hamiltonian $H(\mathbf{x}, t)$ where an external parameter $\lambda(t)$ is changed from 0 to 1 over time interval $[0, \tau]$. The system starts in equilibrium at $\lambda=0$ (state A), and we drive it to $\lambda=1$ (state B) by varying $\lambda(t)$ according to some protocol.
+
+The work performed along a single trajectory is:
+\begin{equation}
+W = \int_0^\tau \frac{\partial H(\mathbf{x}(t), t)}{\partial t} dt = \int_0^\tau \frac{\partial H}{\partial \lambda} \frac{d\lambda}{dt} dt
+\end{equation}
+
+Different trajectories (different initial configurations, different stochastic thermal fluctuations) yield different work values. The work distribution $P(W)$ contains information about the free energy difference.
+
+\begin{theorem}[Jarzynski Equality, 1997]
+For a system driven from equilibrium state A to state B by a time-dependent Hamiltonian, the equilibrium free energy difference is related to the nonequilibrium work by:
+\begin{equation}
+e^{-\beta \Delta G} = \left\langle e^{-\beta W} \right\rangle
+\end{equation}
+or equivalently:
+\begin{equation}
+\Delta G = -kT \ln \left\langle e^{-\beta W} \right\rangle
+\end{equation}
+where the average is over all possible nonequilibrium trajectories starting from equilibrium at A.
+\end{theorem}
+
+See Appendix~\ref{app:jarzynski_derivation} for the derivation.
+
+\begin{insight}[Physical Interpretation]
+The Jarzynski equality says that even though individual trajectories are irreversible and perform excess work ($W > \Delta G$ on average), the exponentially-weighted average $\langle e^{-\beta W} \rangle$ equals $e^{-\beta \Delta G}$.
+
+Why? Rare trajectories that happen to have $W < \Delta G$ (the system does work on the external driving) are exponentially amplified, exactly compensating for the typical trajectories with $W > \Delta G$.
+
+This is \textit{not} a violation of the second law. The second law says $\langle W \rangle \geq \Delta G$ (equality only for reversible processes). Jarzynski gives you $\Delta G$ from nonequilibrium work, but you need \textit{many} trajectories to average over.
+\end{insight}
+
+\begin{pitfall}
+"Can I just do one fast pulling simulation and get $\Delta G$ from $W$?" No! For a single trajectory, typically $W \gg \Delta G$ (lots of irreversible work dissipated as heat).
+
+You need many trajectories (often 100s to 1000s) to properly sample the work distribution. The exponential average $\langle e^{-\beta W} \rangle$ is dominated by trajectories in the low-$W$ tail of the distribution, which are rare.
+
+This is the same exponential averaging problem as in FEP, just in a different context.
+\end{pitfall}
+
+Jarzynski's equality uses only forward (A$\to$B) trajectories. Gavin Crooks showed in 1999 that there's a beautiful symmetry when you include reverse (B$\to$A) trajectories.
+
+\begin{theorem}[Crooks Fluctuation Theorem, 1999]
+Let $P_F(W)$ be the probability distribution of work for forward (A$\to$B) trajectories, and $P_R(W)$ be the distribution for reverse (B$\to$A) trajectories. Then:
+\begin{equation}
+\frac{P_F(W)}{P_R(-W)} = e^{\beta(W - \Delta G)}
+\end{equation}
+\end{theorem}
+
+At the special point where $P_F(W^*) = P_R(-W^*)$ (the crossing point), we have $W^* = \Delta G$. So you can read off the free energy directly from where the distributions cross!
+
+\begin{insight}[Why Bidirectional Is Powerful]
+Crooks theorem provides several advantages: (1) Visual validation by plotting $P_F(W)$ and $P_R(-W)$ to check they satisfy the predicted relationship, (2) Direct estimation of $\Delta G$ from the crossing point without exponential averaging, (3) Error detection when forward and reverse don't satisfy the Crooks relation.
+
+In practice, bidirectional protocols (running both A$\to$B and B$\to$A and combining via Crooks or BAR-like estimators) converge faster than unidirectional Jarzynski.
+\end{insight}
+
+\subsection{Practical Considerations}
+
+\textbf{Choosing the switching protocol:} The $\lambda(t)$ protocol affects convergence. Linear switching ($\lambda(t) = t/\tau$) is simple but not always optimal. For some systems, you can design $\lambda(t)$ to minimize dissipated work (smooth acceleration at endpoints, faster in the middle), though this is an active research area.
+
+\textbf{Switching time $\tau$:} Fast switching ($\tau \sim$ nanoseconds) means far-from-equilibrium trajectories with large work fluctuations, requiring many trajectories. Slow switching ($\tau \sim$ microseconds) gives smaller fluctuations but longer individual trajectories. There's no free lunch: total computational cost (switching time $\times$ number of trajectories) ends up similar to equilibrium FEP.
+
+\textbf{Bidirectional workflow:} (1) Run equilibrium simulation at A, save configurations, (2) From each configuration, launch a fast A$\to$B trajectory and record work $W_F$, (3) Run equilibrium simulation at B, save configurations, (4) From each configuration, launch a fast B$\to$A trajectory and record work $W_R$, (5) Combine $W_F$ and $W_R$ using Crooks relation or BAR-like estimator. Modern implementations (e.g., pmx with nonequilibrium support) automate this workflow.
+
+\textbf{When to use nonequilibrium methods:} Given that computational cost is similar to equilibrium FEP, when would you choose nonequilibrium? They excel for systems with high energy barriers, slow conformational changes, or rare events where equilibrium sampling at intermediate $\lambda$ gets stuck in metastable states. Fast nonequilibrium switching can "jump over" barriers, sampling paths that equilibrium simulations miss. They also connect directly to single-molecule experiments (optical tweezers, AFM) and can be combined with enhanced sampling techniques.
+
+\textbf{Current limitations:} Despite theoretical elegance, nonequilibrium methods haven't replaced equilibrium FEP in routine use. The exponential averaging problem persists (the estimator is dominated by rare, low-work trajectories). Results can be sensitive to $\lambda(t)$ protocol and switching speed. Software tools are less mature than for equilibrium FEP, and workflows are less standardized. For most biomolecular problems, well-converged equilibrium FEP is competitive in cost and more straightforward to validate.
+
+\begin{insight}[Current Status]
+Nonequilibrium methods are a powerful tool in the free energy toolkit, especially for problems with slow relaxation or high barriers. They're actively used in academic research and methods development.
+
+However, for routine drug discovery applications (computing relative binding free energies for compound prioritization), equilibrium FEP/BAR remains the workhorse. Nonequilibrium methods are "advanced" rather than "standard."
+
+This may change as methodology matures and software improves. The theoretical foundation is sound---it's an implementation and best-practices question.
+\end{insight}
+
+%====================
+% PART II: PRACTICAL IMPLEMENTATION
+%====================
+
+\newpage
+
+\part{Practical Implementation}
+
+\section{Setting Up FEP Calculations}
+
+\subsection{Choosing $\lambda$ Windows}
+
+\textbf{Number of windows:}
+\begin{itemize}
+\item Minimum: 10-15 windows for simple transformations
+\item Standard: 20-25 windows for most applications
+\item Dense sampling: 30-40 windows for charge-changing or difficult transformations
+\end{itemize}
+
+\textbf{Window spacing:}
+\begin{itemize}
+\item Denser near endpoints ($\lambda = 0$ and $\lambda = 1$) where overlap is typically poorest
+\item Example spacing for 21 windows:
+\end{itemize}
+
+\begin{verbatim}
+λ = 0.00, 0.05, 0.10, 0.20, 0.30, 0.40, 0.50,
+    0.60, 0.70, 0.80, 0.90, 0.95, 1.00
+\end{verbatim}
+
+\textbf{Adaptive strategies:}
+\begin{enumerate}
+\item Run initial calculation with coarse spacing (10-12 windows)
+\item Examine overlap matrix and $\langle \partial H/\partial \lambda \rangle$ curve
+\item Add windows in regions of poor overlap or high curvature
+\item Re-run only the new windows (old data still valid)
+\end{enumerate}
+
+\subsection{Simulation Protocol}
+\textbf{Equilibration:}
+\begin{itemize}
+\item NVT equilibration: 100-500 ps (temperature coupling)
+\item NPT equilibration: 500 ps - 2 ns (pressure equilibration)
+\item Check: energies stable, box dimensions equilibrated, RMSD plateaued
+\end{itemize}
+\textbf{Production:}
+\begin{itemize}
+\item Standard: 5-20 ns per window
+\item Challenging systems: 50-100 ns per window
+\item Goal: sufficient sampling for converged ensemble averages
+\end{itemize}
+\textbf{Time step:}
+\begin{itemize}
+\item 2 fs with bond constraints (LINCS/SHAKE)
+\item 1 fs if experiencing instabilities
+\end{itemize}
+
+
+
+
+
+
+\subsection{Soft-Core Potentials}
+
+One technical detail: when transforming between chemically different molecules (e.g., changing an atom from carbon to hydrogen), direct linear interpolation creates singularities.
+
+\textbf{The problem:} At $\lambda \approx 0$, the nearly-disappeared atom from state B can overlap with other atoms, causing energy to blow up.
+
+\textbf{The solution:} Soft-core potentials that smoothly "turn off" atoms without creating singularities.
+
+\textbf{GROMACS soft-core parameters:}
+\begin{verbatim}
+sc-alpha     = 0.5    ; Soft-core alpha parameter
+sc-power     = 1      ; Soft-core power
+sc-sigma     = 0.3    ; Soft-core sigma
+\end{verbatim}
+
+These are implemented automatically when you specify topology changes. The math is technical, but the concept is: smooth interpolation without unphysical overlaps.
+
+\subsection{What GROMACS Computes}
+
+During a simulation at $\lambda_i$:
+\begin{itemize}
+\item GROMACS samples configurations from the equilibrium distribution at $H(\lambda_i)$
+\item For each configuration, it evaluates $H(\lambda)$ at neighboring $\lambda$ values
+\item It outputs $dH/d\lambda$ (used for TI) and energy differences to neighboring states (used for FEP/BAR)
+\end{itemize}
+
+These outputs (in \texttt{dhdl.xvg} files) contain all information needed to apply TI, FEP, or BAR.
+
+\section{Analysis and Validation}
+
+\subsection{The pmx analyze Step}
+
+After running all $\lambda$ windows, you use \texttt{pmx analyze} to:
+\begin{enumerate}
+\item Read the energy differences from all windows
+\item Apply BAR between each pair of consecutive windows: $\Delta G_i = F(\lambda_{i+1}) - F(\lambda_i)$
+\item Sum up: $\Delta G_{\text{total}} = \sum_i \Delta G_i$
+\item Estimate errors (typically via bootstrapping)
+\end{enumerate}
+
+The output is your free energy difference $\Delta G_{B-A}$ with error bars.
+
+\subsection{Convergence Diagnostics}
+
+\subsubsection{Method-Specific Checks}
+
+\textbf{FEP/BAR: Overlap matrices}
+
+For each pair of adjacent $\lambda$ windows, BAR computes an "overlap" metric (related to the probability of accepting a configuration from one state in the other).
+
+\textbf{Rule of thumb:} Overlap should be $>$ 0.03 for reliable results. If overlap $<$ 0.01, you need denser $\lambda$ spacing or more sampling.
+
+\textbf{TI: Integrand smoothness}
+
+Plot $\langle \partial H/\partial \lambda \rangle$ vs $\lambda$. It should be:
+\begin{itemize}
+\item Smooth (no wild oscillations)
+\item Consistent between forward and reverse directions
+\item Well-resolved (enough $\lambda$ points to capture the shape)
+\end{itemize}
+
+If the curve is noisy or shows hysteresis, you need more sampling or better $\lambda$ spacing.
+
+\subsubsection{Universal Diagnostics}
+
+\textbf{Cycle closure:}
+
+The most powerful validation: construct thermodynamic cycles and check closure.
+
+For a cycle A $\to$ B $\to$ C $\to$ A:
+\begin{equation}
+\Delta G_{AB} + \Delta G_{BC} + \Delta G_{CA} \stackrel{?}{=} 0
+\end{equation}
+
+
+
+
+
+
+
+
+
+
+
+
+Deviations indicate unconverged sampling somewhere in the cycle.
+
+\textbf{Acceptable closure:} $<$ 0.5 kcal/mol for well-converged calculations. If closure error $>$ 1 kcal/mol, investigate.
+
+\textbf{Hysteresis (forward vs reverse):}
+
+If you compute free energy in both directions ($A \to B$ and $B \to A$), they should agree:
+\begin{equation}
+\Delta G_{AB} \stackrel{?}{=} -\Delta G_{BA}
+\end{equation}
+
+Significant hysteresis ($>$ 0.5 kcal/mol) indicates:
+\begin{itemize}
+\item Insufficient equilibration at some $\lambda$ windows
+\item Barriers that cause slow relaxation
+\item Need for longer sampling or enhanced sampling techniques
+\end{itemize}
+
+\textbf{Time evolution:}
+
+Plot $\Delta G$ vs simulation time. It should:
+\begin{itemize}
+\item Converge to a stable value
+\item Have error bars that shrink with more data
+\item Not show systematic drift
+\end{itemize}
+
+\subsection{Error Estimation}
+
+\textbf{Bootstrapping:} Resample trajectory data with replacement, recompute $\Delta G$ many times (1000-10000 iterations), examine the distribution. Standard deviation = error estimate. Implemented in pmx and alchemlyb.
+
+\textbf{Blocking analysis:} For time-correlated MD data, divide trajectory into blocks larger than autocorrelation time, compute $\Delta G$ for each block, estimate error from block-to-block variation.
+
+
+
+
+
+\textbf{Multiple independent runs:} Gold standard: run 3-5 independent calculations from different initial conditions. If all agree within error bars, high confidence in convergence. Expensive (5× cost) but definitive.
+\subsection{Troubleshooting}
+\begin{table}[h]
+\small
+\begin{tabular}{p{4cm}p{5cm}p{4.5cm}}
+\toprule
+\textbf{Symptom} & \textbf{Possible Cause} & \textbf{Solution} \\
+\midrule
+Poor overlap ($<$ 0.01) & Lambda spacing too coarse & Add intermediate windows \\
+Large cycle closure errors & One edge unconverged & Increase sampling or windows \\
+Hysteresis & Insufficient equilibration & Extend equilibration time \\
+Noisy $dH/d\lambda$ & Rare events, barriers & More sampling or restraints \\
+TI and BAR disagree & Convergence problem & Check overlap, extend sampling \\
+\bottomrule
+\end{tabular}
+\caption{Common problems and solutions}
+\end{table}
+
+\section{GROMACS/pmx Tutorial}
+
+\subsection{Prerequisites and Installation}
+
+\textbf{Required software:}
+\begin{itemize}
+\item GROMACS 2020+ (GPU-enabled recommended)
+\item Python 3.7+ with pmx
+\item Molecular viewer (PyMOL/VMD)
+\end{itemize}
+
+\textbf{Quick installation:}
+\begin{lstlisting}[language=bash]
+# GROMACS via conda (easiest)
+conda install -c conda-forge gromacs
+
+# pmx
+pip install pmx
+
+# Verify
+gmx -version
+pmx --help
+\end{lstlisting}
+
+For GPU support, compile GROMACS from source with CUDA enabled. See gromacs.org for detailed instructions.
+
+\subsection{Workflow Overview}
+
+Computing $\Delta\Delta G$ for transforming ligand A to ligand B:
+
+\begin{enumerate}
+\item Prepare structures (protein + ligands)
+\item Create hybrid topology with pmx
+\item Build and solvate systems (complex and solvent)
+\item Energy minimize
+\item Set up $\lambda$ windows
+\item Run simulations (equilibration + production)
+\item Analyze with pmx
+\end{enumerate}
+
+\subsection{System Preparation}
+
+\textbf{Protein and ligand setup:}
+\begin{lstlisting}[language=bash]
+# Clean protein
+grep -v "HOH\|HETATM" protein_raw.pdb > protein_clean.pdb
+
+# Generate topology
+gmx pdb2gmx -f protein_clean.pdb -o protein.gro \
+    -water tip3p -ff amber99sb-ildn
+
+# Assume you have ligandA.pdb, ligandB.pdb with force field parameters
+# (ligandA.itp, ligandB.itp from GAFF/CGenFF/ATB)
+\end{lstlisting}
+
+\textbf{Create hybrid topology:}
+\begin{lstlisting}[language=bash]
+# Automatic atom mapping
+pmx atomMapping -i1 ligandA.pdb -i2 ligandB.pdb -o mapping.txt
+
+# Generate hybrid structure
+pmx mutate -f ligandA.gro -fB ligandB.gro \
+    --itp ligandA.itp --mapping mapping.txt \
+    -o ligandAB.gro --itp_out ligandAB.itp
+\end{lstlisting}
+
+\textbf{Build systems (complex and solvent):}
+\begin{lstlisting}[language=bash]
+# Complex: combine protein + hybrid ligand
+cat protein.gro ligandAB.gro > complex.gro
+
+# Solvate in box
+gmx editconf -f complex.gro -o complex_box.gro -c -d 1.2 -bt cubic
+gmx solvate -cp complex_box.gro -cs spc216.gro -o complex_solv.gro -p topol.top
+
+# Add ions (neutralize + 0.15 M NaCl)
+gmx grompp -f ions.mdp -c complex_solv.gro -p topol.top -o ions.tpr
+gmx genion -s ions.tpr -o complex_ions.gro -p topol.top \
+    -pname NA -nname CL -neutral -conc 0.15
+
+# Energy minimization
+gmx grompp -f em.mdp -c complex_ions.gro -p topol.top -o em.tpr
+gmx mdrun -deffnm em
+
+# Repeat for solvent leg (ligand in water)
+\end{lstlisting}
+
+\subsection{Lambda Windows and Simulations}
+
+\textbf{Key FEP parameters in mdp file:}
+\begin{lstlisting}
+free-energy         = yes
+init-lambda-state   = 0    ; Changes for each window
+
+; 21 lambda windows
+fep-lambdas         = 0.00 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 
+                      0.45 0.50 0.55 0.60 0.65 0.70 0.75 0.80 0.85 
+                      0.90 0.95 1.00
+
+; Soft-core (avoid singularities)
+sc-alpha            = 0.5
+sc-power            = 1
+sc-sigma            = 0.3
+
+nstdhdl             = 100  ; Output frequency
+\end{lstlisting}
+
+\textbf{Run equilibration and production:}
+\begin{lstlisting}[language=bash]
+for lambda in {0..20}; do
+    # Generate TPR
+    sed "s/init-lambda-state   = 0/init-lambda-state   = $lambda/" \
+        fep_template.mdp > fep_${lambda}.mdp
+    gmx grompp -f fep_${lambda}.mdp -c em.gro -p topol.top -o fep_${lambda}.tpr
+    
+    # NVT + NPT equilibration (100 ps each)
+    gmx mdrun -deffnm nvt_${lambda} -s fep_${lambda}.tpr
+    gmx grompp -f npt.mdp -c nvt_${lambda}.gro -t nvt_${lambda}.cpt \
+        -p topol.top -o npt_${lambda}.tpr
+    gmx mdrun -deffnm npt_${lambda}
+    
+    # Production (20 ns)
+    gmx grompp -f prod.mdp -c npt_${lambda}.gro -t npt_${lambda}.cpt \
+        -p topol.top -o prod_${lambda}.tpr
+    gmx mdrun -deffnm prod_${lambda}
+done
+\end{lstlisting}
+
+Time estimate: ~3-4 hours per window on RTX 4090, ~80 hours total per edge.
+
+\subsection{Analysis and Quality Control}
+
+\textbf{Analyze with pmx:}
+\begin{lstlisting}[language=bash]
+# Complex leg
+pmx analyse -fA complex/prod_*/dhdl.xvg -o results_complex.txt
+
+# Solvent leg  
+pmx analyse -fA solvent/prod_*/dhdl.xvg -o results_solvent.txt
+\end{lstlisting}
+
+\textbf{Example output:}
+\begin{verbatim}
+Complex:  DG = -5.23 ± 0.31 kcal/mol
+Solvent:  DG = -2.08 ± 0.18 kcal/mol
+Relative: DDG = -3.15 ± 0.36 kcal/mol
+(Ligand B binds ~245× stronger than A)
+\end{verbatim}
+
+\textbf{Quality checks:}
+\begin{itemize}
+\item Overlap matrix: all values should be $> 0.03$
+\item dH/d$\lambda$ curve: smooth, no jumps
+\item TI vs BAR: should agree within error bars
+\item Forward vs reverse: hysteresis $< 0.5$ kcal/mol
+\end{itemize}
+
+pmx generates diagnostic plots automatically: \texttt{overlap.png}, \texttt{dhdl\_TI.png}, \texttt{convergence.png}.
+
+
+\section{Case Study: CDK8 Kinase Inhibitors}
+
+\subsection{The System}
+
+\begin{itemize}
+\item \textbf{Target:} CDK8 kinase (cyclin-dependent kinase involved in transcriptional regulation)
+\item \textbf{Ligands:} Small molecule inhibitors with IC$_{50}$ values spanning 4 orders of magnitude
+\item \textbf{Transformations:} 54 edges, mostly single heavy atom changes (F$\to$Cl, Me$\to$H, ring modifications)
+\end{itemize}
+
+
+
+
+
+
+\subsection{Protocol}
+
+For each ligand pair:
+\begin{itemize}
+\item 21 $\lambda$ windows (0.00, 0.05, 0.10, ..., 0.95, 1.00)
+\item 5 ns equilibration + 20 ns production per window
+\item Both bound (protein-ligand complex) and unbound (ligand in water box) simulations
+\item Total: $\sim$8.8 $\mu$s per edge $\times$ 54 edges = $\sim$475 $\mu$s aggregate simulation time
+\end{itemize}
+
+\textbf{Hardware:} Initially attempted on KIAS cluster with CUDA-incompatible GPU setup (constant crashes). Migrated entire workload to personal RTX 4090 desktop, which ran smoothly. 
+
+\subsection{Results and Lessons Learned}
+
+\textbf{Convergence metrics:}
+\begin{itemize}
+\item Cycle closure: typically $<$ 0.5 kcal/mol
+\item BAR overlap: $>$ 0.1 for most windows
+\item Hysteresis: $<$ 0.3 kcal/mol on average
+\end{itemize}
+
+\textbf{Challenging transformations:}
+\begin{itemize}
+\item Charge-changing: required denser $\lambda$ spacing (30 windows)
+\item Ring transformations: slower convergence, needed longer equilibration
+\item Flexible linkers: required 2-3$\times$ more sampling
+\end{itemize}
+
+
+
+
+
+\textbf{Computational efficiency:}
+\begin{itemize}
+\item RTX 4090: ~3-4 hours per window (25 ns total)
+\item Total time per edge: ~70-90 hours (21 windows × 2 legs)
+\item Parallelization: 10-12 edges simultaneously on single GPU
+\end{itemize}
+\textbf{Accuracy:}
+Correlation with experimental $\Delta\Delta G$: Pearson $r$ = 0.75, RMSE = 0.9 kcal/mol. This is typical for well-converged FEP and sufficient for rank-ordering compounds in drug discovery.
+
+\subsection{Practical Takeaways}
+\begin{insight}[From the CDK8 Study]
+The CDK8 benchmark demonstrates that with modern hardware (consumer-grade GPU!) and mature software (pmx/GROMACS), computing dozens of high-quality relative binding free energies is now routine. The fundamental concepts (Zwanzig, overlap, BAR) directly translate to practical convergence criteria.
+The bottleneck is no longer computational power---it's knowing when your simulations are converged and trustworthy. That's why understanding the theory matters: it tells you what to check.
+\end{insight}
+
+
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.8\linewidth]{fig-4.png}
+    \caption{Enter Caption}
+\end{figure}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.8\linewidth]{fig-5.png}
+    \caption{Enter Caption}
+\end{figure}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.8\linewidth]{fig-6.png}
+    \caption{Enter Caption}
+\end{figure}
+
+%====================
+% APPENDICES
+%====================
+
+\appendix
+
+
+
+\section{Derivation of the Zwanzig Equation}
+\label{app:zwanzig_derivation}
+
+\begin{derivation}
+The derivation connects partition functions to probability distributions. Start with the definition of free energy in terms of the partition function:
+\begin{align}
+G_A &= -kT \ln Z_A, \quad Z_A = \int e^{-\beta H_A(\mathbf{x})} d\mathbf{x} \\
+G_B &= -kT \ln Z_B, \quad Z_B = \int e^{-\beta H_B(\mathbf{x})} d\mathbf{x}
+\end{align}
+
+The free energy difference is:
+\begin{equation}
+\Delta G = G_B - G_A = -kT \ln \frac{Z_B}{Z_A}
+\end{equation}
+
+Now we manipulate $Z_B$ by inserting $e^{-\beta H_A} \cdot e^{\beta H_A} = 1$:
+\begin{align}
+Z_B &= \int e^{-\beta H_B(\mathbf{x})} d\mathbf{x} \\
+    &= \int e^{-\beta H_B(\mathbf{x})} \cdot e^{-\beta H_A(\mathbf{x})} \cdot e^{\beta H_A(\mathbf{x})} d\mathbf{x} \\
+    &= \int e^{-\beta(H_B - H_A)(\mathbf{x})} \cdot e^{-\beta H_A(\mathbf{x})} d\mathbf{x}
+\end{align}
+
+Factor out $Z_A$:
+\begin{equation}
+Z_B = Z_A \int e^{-\beta(H_B - H_A)(\mathbf{x})} \cdot \frac{e^{-\beta H_A(\mathbf{x})}}{Z_A} d\mathbf{x}
+\end{equation}
+
+The term $e^{-\beta H_A(\mathbf{x})}/Z_A$ is exactly the Boltzmann probability distribution at state A, so:
+\begin{equation}
+Z_B = Z_A \left\langle e^{-\beta(H_B - H_A)} \right\rangle_A
+\end{equation}
+
+Taking the logarithm:
+\begin{equation}
+\ln Z_B = \ln Z_A + \ln \left\langle e^{-\beta(H_B - H_A)} \right\rangle_A
+\end{equation}
+
+Multiply by $-kT$:
+\begin{equation}
+-kT \ln Z_B = -kT \ln Z_A - kT \ln \left\langle e^{-\beta(H_B - H_A)} \right\rangle_A
+\end{equation}
+
+Therefore:
+\begin{equation}
+\boxed{\Delta G = G_B - G_A = -kT \ln \left\langle e^{-\beta(H_B - H_A)} \right\rangle_A}
+\end{equation}
+\end{derivation}
+
+
+
+\section{Derivation of Thermodynamic Integration}
+\label{app:ti_derivation}
+
+Starting from the definition of free energy:
+\begin{equation}
+G(\lambda) = -kT \ln Z(\lambda)
+\end{equation}
+
+Starting from the definition of free energy:
+\begin{equation}
+G(\lambda) = -kT \ln Z(\lambda)
+\end{equation}
+Take the derivative with respect to λ:
+\begin{equation}
+\frac{dG}{d\lambda} = -kT \frac{d}{d\lambda} \ln Z(\lambda) = -kT \frac{1}{Z(\lambda)} \frac{dZ(\lambda)}{d\lambda}
+\end{equation}
+Now compute the derivative of the partition function:
+\begin{equation}
+\frac{dZ(\lambda)}{d\lambda} = \frac{d}{d\lambda} \int e^{-\beta H(\mathbf{x},\lambda)} d\mathbf{x} = \int \frac{\partial}{\partial \lambda} e^{-\beta H(\mathbf{x},\lambda)} d\mathbf{x}
+\end{equation}
+Using the chain rule:
+\begin{equation}
+\frac{\partial}{\partial \lambda} e^{-\beta H(\mathbf{x},\lambda)} = e^{-\beta H(\mathbf{x},\lambda)} \cdot \left(-\beta \frac{\partial H}{\partial \lambda}\right)
+\end{equation}
+Therefore:
+\begin{equation}
+\frac{dZ(\lambda)}{d\lambda} = -\beta \int e^{-\beta H(\mathbf{x},\lambda)} \frac{\partial H}{\partial \lambda} d\mathbf{x}
+\end{equation}
+Substituting back:
+\begin{equation}
+\frac{dG}{d\lambda} = -kT \frac{1}{Z(\lambda)} \left(-\beta \int e^{-\beta H(\mathbf{x},\lambda)} \frac{\partial H}{\partial \lambda} d\mathbf{x}\right)
+\end{equation}
+Since β = 1/(kT), the -kT and -β cancel:
+\begin{equation}
+\frac{dG}{d\lambda} = \frac{1}{Z(\lambda)} \int e^{-\beta H(\mathbf{x},\lambda)} \frac{\partial H}{\partial \lambda} d\mathbf{x}
+\end{equation}
+Recognizing that this is an ensemble average:
+\begin{equation}
+\frac{dG}{d\lambda} = \left\langle \frac{\partial H}{\partial \lambda} \right\rangle_\lambda
+\end{equation}
+Finally, integrating from λ=0 to λ=1:
+\begin{equation}
+\Delta G = \int_0^1 \frac{dG}{d\lambda} d\lambda = \int_0^1 \left\langle \frac{\partial H}{\partial \lambda} \right\rangle_\lambda d\lambda
+\end{equation}
+
+This yields the thermodynamic integration formula:
+\begin{equation}
+\Delta G = \int_0^1 \left\langle \frac{\partial H}{\partial \lambda} \right\rangle_\lambda d\lambda
+\end{equation}
+
+
+
+
+
+
+\section{Derivation of the Jarzynski Equality}
+\label{app:jarzynski_derivation}
+
+This derivation requires careful handling of nonequilibrium statistical mechanics. We give the key steps.
+
+Consider an ensemble of systems, all starting from equilibrium at state A (with distribution $\rho_A(\mathbf{x}) \propto e^{-\beta H_A(\mathbf{x})}$).
+
+For each initial condition $\mathbf{x}_0$, we evolve deterministically (or stochastically) according to the time-dependent Hamiltonian. After time $\tau$, the system is in some final state $\mathbf{x}_\tau$.
+
+The work performed along this trajectory is:
+\begin{equation}
+W[\mathbf{x}(t)] = \int_0^\tau \frac{\partial H(\mathbf{x}(t), t)}{\partial t} dt = H(\mathbf{x}_\tau, \tau) - H(\mathbf{x}_0, 0) - Q
+\end{equation}
+where $Q$ is the heat dissipated (by the first law: $W = \Delta E - Q$).
+
+Now consider the quantity:
+\begin{equation}
+\langle e^{-\beta W} \rangle = \int \rho_A(\mathbf{x}_0) e^{-\beta W[\mathbf{x}(t)]} d\mathbf{x}_0
+\end{equation}
+
+The key insight is that the phase space volume element transforms under time evolution. After some calculation (involving the Liouville equation and the Hamiltonian flow), one can show:
+\begin{equation}
+\int \rho_A(\mathbf{x}_0) e^{-\beta W[\mathbf{x}(t)]} d\mathbf{x}_0 = \frac{Z_B}{Z_A}
+\end{equation}
+
+Therefore:
+\begin{equation}
+\langle e^{-\beta W} \rangle = \frac{Z_B}{Z_A} = e^{-\beta(G_B - G_A)} = e^{-\beta \Delta G}
+\end{equation}
+
+Taking the logarithm:
+\begin{equation}
+\boxed{\Delta G = -kT \ln \langle e^{-\beta W} \rangle}
+\end{equation}
+
+The full derivation is subtle and involves measure-theoretic arguments. See Jarzynski's original 1997 PRL paper for complete details.
+
+
+
+
+\section{Bennett Acceptance Ratio Derivation}
+
+(Optional detailed derivation for interested readers)
+
+The BAR method finds the free energy difference that maximizes the likelihood of observing the sampled work values from both forward and reverse simulations.
+
+Given $n_F$ samples from forward (A$\to$B) with work values $\{W_i^F\}$ and $n_R$ samples from reverse (B$\to$A) with work values $\{W_j^R\}$, the likelihood is:
+
+\begin{equation}
+\mathcal{L}(\Delta G) = \prod_i P_F(W_i^F | \Delta G) \prod_j P_R(W_j^R | \Delta G)
+\end{equation}
+
+Taking the logarithm and maximizing (setting $\partial \ln \mathcal{L} / \partial \Delta G = 0$), one arrives at:
+
+\begin{equation}
+\sum_{i=1}^{n_F} f(\beta(W_i^F - \Delta G) - C) = \sum_{j=1}^{n_R} f(\beta(-W_j^R - \Delta G) + C)
+\end{equation}
+
+where $f(x) = 1/(1+e^x)$ is the Fermi function and $C = \ln(n_F/n_R)$.
+
+This is solved iteratively for $\Delta G$.
+
+
+
+\section{Software Comparison Table}
+
+\begin{table}[h]
+\small
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Software} & \textbf{License} & \textbf{GPU} & \textbf{Learning Curve} & \textbf{Best For} \\
+\midrule
+GROMACS+pmx & Free & Excellent & Medium & Research, large-scale \\
+AMBER+FESetup & Academic free & Good & Medium-High & Versatility \\
+Schrödinger FEP+ & Commercial & Excellent & Low & Industry, ease of use \\
+OpenMM+perses & Free & Excellent & High & Method development \\
+NAMD+BFEE & Free & Good & High & Special systems \\
+\bottomrule
+\end{tabular}
+\caption{Comparison of major FEP software packages}
+\end{table}
+
+\section{Glossary}
+
+\textbf{Alchemical transformation}: Non-physical pathway connecting two states, used as a mathematical tool to compute free energy differences.
+
+\textbf{BAR (Bennett Acceptance Ratio)}: Optimal estimator for free energy differences given bidirectional sampling.
+
+\textbf{Cycle closure}: Validation check where free energies around a thermodynamic cycle should sum to zero.
+
+\textbf{Ensemble average}: Average of a quantity over all configurations, weighted by Boltzmann probability.
+
+\textbf{Ergodicity}: Assumption that time averages equal ensemble averages (violated in practice by slow dynamics).
+
+\textbf{FEP (Free Energy Perturbation)}: Method computing free energy via exponential averaging of energy differences.
+
+\textbf{Hamiltonian}: Total energy function of the system (kinetic + potential).
+
+\textbf{Hysteresis}: Difference between forward and reverse free energy calculations, indicating convergence issues.
+
+\textbf{Lambda ($\lambda$)}: Alchemical coupling parameter, typically $\lambda \in [0,1]$.
+
+\textbf{Overlap}: Measure of similarity between probability distributions at adjacent $\lambda$ windows.
+
+\textbf{Partition function}: $Z = \sum_i e^{-\beta E_i}$, normalization of Boltzmann distribution.
+
+\textbf{Soft-core potential}: Modified interaction that avoids singularities during alchemical transformations.
+
+\textbf{TI (Thermodynamic Integration)}: Method computing free energy by integrating $\langle \partial H/\partial \lambda \rangle$.
+
+\textbf{Work (nonequilibrium)}: Energy transferred to system during time-dependent perturbation.
+
+
+
+
+
+%====================
+% REFERENCES
+%====================
+
+\begin{thebibliography}{99}
+
+\bibitem{zwanzig1954}
+Zwanzig, R. W. (1954).
+High-temperature equation of state by a perturbation method. I. Nonpolar gases.
+\textit{J. Chem. Phys.} \textbf{22}, 1420-1426.
+
+\bibitem{kirkwood1935}
+Kirkwood, J. G. (1935).
+Statistical mechanics of fluid mixtures.
+\textit{J. Chem. Phys.} \textbf{3}, 300-313.
+
+\bibitem{jarzynski1997}
+Jarzynski, C. (1997).
+Nonequilibrium equality for free energy differences.
+\textit{Phys. Rev. Lett.} \textbf{78}, 2690-2693.
+
+\bibitem{crooks1999}
+Crooks, G. E. (1999).
+Entropy production fluctuation theorem and the nonequilibrium work relation for free energy differences.
+\textit{Phys. Rev. E} \textbf{60}, 2721-2726.
+
+\bibitem{bennett1976}
+Bennett, C. H. (1976).
+Efficient estimation of free energy differences from Monte Carlo data.
+\textit{J. Comput. Phys.} \textbf{22}, 245-268.
+
+\bibitem{shirts2008}
+Shirts, M. R., \& Chodera, J. D. (2008).
+Statistically optimal analysis of samples from multiple equilibrium states.
+\textit{J. Chem. Phys.} \textbf{129}, 124105.
+
+\bibitem{klimovich2015}
+Klimovich, P. V., Shirts, M. R., \& Mobley, D. L. (2015).
+Guidelines for the analysis of free energy calculations.
+\textit{J. Comput. Aided Mol. Des.} \textbf{29}, 397-411.
+
+\bibitem{pohorille2010}
+Pohorille, A., Jarzynski, C., \& Chipot, C. (2010).
+Good practices in free-energy calculations.
+\textit{J. Phys. Chem. B} \textbf{114}, 10235-10253.
+
+\bibitem{christ2010}
+Christ, C. D., Mark, A. E., \& van Gunsteren, W. F. (2010).
+Basic ingredients of free energy calculations: A review.
+\textit{J. Comput. Chem.} \textbf{31}, 1569-1582.
+
+\bibitem{jarzynski2011}
+Jarzynski, C. (2011).
+Equalities and inequalities: Irreversibility and the second law of thermodynamics at the nanoscale.
+\textit{Annu. Rev. Condens. Matter Phys.} \textbf{2}, 329-351.
+
+\bibitem{park2003}
+Park, S., Khalili-Araghi, F., Tajkhorshid, E., \& Schulten, K. (2003).
+Free energy calculation from steered molecular dynamics simulations using Jarzynski's equality.
+\textit{J. Chem. Phys.} \textbf{119}, 3559-3566.
+
+\bibitem{cournia2017}
+Cournia, Z., Allen, B., \& Sherman, W. (2017).
+Relative binding free energy calculations in drug discovery: Recent advances and practical considerations.
+\textit{J. Chem. Inf. Model.} \textbf{57}, 2911-2937.
+
+\bibitem{wang2015}
+Wang, L., Wu, Y., Deng, Y., et al. (2015).
+Accurate and reliable prediction of relative ligand binding potency in prospective drug discovery by way of a modern free-energy calculation protocol and force field.
+\textit{J. Am. Chem. Soc.} \textbf{137}, 2695-2703.
+
+\bibitem{gapsys2015}
+Gapsys, V., Michielssens, S., Seeliger, D., \& de Groot, B. L. (2015).
+pmx: Automated protein structure and topology generation for alchemical perturbations.
+\textit{J. Comput. Chem.} \textbf{36}, 348-354.
+
+\bibitem{gapsys2020}
+Gapsys, V., Pérez-Benito, L., Aldeghi, M., et al. (2020).
+Large scale relative protein ligand binding affinities using non-equilibrium alchemy.
+\textit{Chem. Sci.} \textbf{11}, 1140-1152.
+
+\bibitem{abraham2015}
+Abraham, M. J., Murtola, T., Schulz, R., et al. (2015).
+GROMACS: High performance molecular simulations through multi-level parallelism from laptops to supercomputers.
+\textit{SoftwareX} \textbf{1-2}, 19-25.
+
+\bibitem{beutler1994}
+Beutler, T. C., Mark, A. E., van Schaik, R. C., Gerber, P. R., \& van Gunsteren, W. F. (1994).
+Avoiding singularities and numerical instabilities in free energy calculations based on molecular simulations.
+\textit{Chem. Phys. Lett.} \textbf{222}, 529-539.
+
+\bibitem{mobley2012}
+Mobley, D. L., \& Klimovich, P. V. (2012).
+Perspective: Alchemical free energy calculations for drug discovery.
+\textit{J. Chem. Phys.} \textbf{137}, 230901.
+
+\end{thebibliography}
+
+\end{document}
